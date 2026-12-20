@@ -114,4 +114,56 @@ def test_version(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert "0.1.0" in capsys.readouterr().out
+    assert "0.2.0" in capsys.readouterr().out
+
+
+HUBSPOT_MAPPING = str(EXAMPLES / "hubspot_mapping.json")
+
+
+@pytest.fixture
+def actions_file(capsys, tmp_path):
+    state = str(tmp_path / "state.json")
+    common = ["plan", EVENTS, "-c", CONFIG, "-s", state]
+    run(capsys, *common, "--as-of", "2026-12-08T00:00:00Z", "--baseline")
+    _, out, _ = run(capsys, *common, "--as-of", "2026-12-15T00:00:00Z")
+    path = tmp_path / "actions.json"
+    path.write_text(out)
+    return str(path)
+
+
+def test_hubspot_preview(capsys, actions_file):
+    code, out, _ = run(capsys, "hubspot", actions_file, "-m", HUBSPOT_MAPPING)
+    assert code == 0
+    payload = json.loads(out)
+    paths = {r["path"] for r in payload["requests"]}
+    assert paths == {
+        "/crm/objects/2026-09/companies/batch/update",
+        "/crm/objects/2026-09/tasks/batch/create",
+    }
+    assert payload["skipped"] == []
+
+
+def test_webhook_preview(capsys, actions_file):
+    code, out, _ = run(capsys, "webhook", actions_file, "--batch-size", "50")
+    assert code == 0
+    deliveries = json.loads(out)
+    total = len(json.loads(Path(actions_file).read_text()))
+    assert sum(len(d["actions"]) for d in deliveries) == total
+    assert all(d["batches"] == len(deliveries) for d in deliveries)
+
+
+def test_webhook_send_needs_url_and_secret(capsys, actions_file, monkeypatch):
+    monkeypatch.delenv("ACTIVATION_WEBHOOK_SECRET", raising=False)
+    code, _, err = run(capsys, "webhook", actions_file, "--send")
+    assert code == 2
+    assert "--url" in err
+    code, _, err = run(capsys, "webhook", actions_file, "--send", "--url", "https://x.test")
+    assert code == 2
+    assert "ACTIVATION_WEBHOOK_SECRET" in err
+
+
+def test_hubspot_send_needs_token(capsys, actions_file, monkeypatch):
+    monkeypatch.delenv("HUBSPOT_TOKEN", raising=False)
+    code, _, err = run(capsys, "hubspot", actions_file, "-m", HUBSPOT_MAPPING, "--send")
+    assert code == 2
+    assert "HUBSPOT_TOKEN" in err

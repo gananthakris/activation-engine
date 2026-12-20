@@ -7,18 +7,19 @@ Integration token. Endpoints follow the public spec in GoHighLevel/highlevel-api
 from __future__ import annotations
 
 import json
-import urllib.error
-import urllib.request
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..actions import Action
+from .http import Opener, send_json
 
 BASE_URL = "https://services.leadconnectorhq.com"
 API_VERSION = "2021-07-28"
+HANDLED = {"move_stage", "remove_tag", "add_tag", "set_score", "create_task"}
+"""Tier and signal changes reach GoHighLevel as tags, so set_tier and set_signals are ignored."""
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,8 @@ def to_requests(
     """Build requests per account: tag changes are batched into one call each."""
     by_account: dict[str, list[Action]] = defaultdict(list)
     for action in actions:
-        by_account[action.account_id].append(action)
+        if action.type in HANDLED:
+            by_account[action.account_id].append(action)
 
     requests: list[GhlRequest] = []
     skipped: list[Skipped] = []
@@ -142,9 +144,6 @@ def _stage_request(
     return GhlRequest(account_id, "PUT", f"/opportunities/{opportunity_id}", body), ""
 
 
-Opener = Callable[[urllib.request.Request], Any]
-
-
 def send(
     requests: Iterable[GhlRequest],
     token: str,
@@ -156,26 +155,12 @@ def send(
     A failed request is recorded and the rest still run, so one bad contact does
     not block the others.
     """
-    opener = opener or (lambda req: urllib.request.urlopen(req, timeout=30))
+    headers = {"Authorization": f"Bearer {token}", "Version": API_VERSION}
     results = []
     for request in requests:
-        http_request = urllib.request.Request(
-            base_url + request.path,
-            data=json.dumps(request.body).encode(),
-            method=request.method,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Version": API_VERSION,
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
-        )
-        try:
-            with opener(http_request) as response:
-                results.append({**request.to_dict(), "status": response.status})
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode(errors="replace")[:500]
-            results.append({**request.to_dict(), "status": exc.code, "error": detail})
-        except urllib.error.URLError as exc:
-            results.append({**request.to_dict(), "status": None, "error": str(exc.reason)})
+        response = send_json(request.method, base_url + request.path, request.body, headers, opener)
+        result = {**request.to_dict(), "status": response.status}
+        if response.error is not None:
+            result["error"] = response.error
+        results.append(result)
     return results

@@ -124,3 +124,19 @@ def test_action_dict_round_trip():
     assert Action.from_dict(action.to_dict()) == action
     with pytest.raises(ValueError, match="unknown action type"):
         Action.from_dict({"type": "explode", "account_id": "a"})
+
+
+def test_tier_and_signal_changes(config):
+    events = [ev("a", "signed_up", 0)]
+    first, saved = plan({}, evaluate(events, config, at(1)), config, at(1))
+    assert actions_of(first, "set_tier") == [{"from": None, "to": "Cold"}]
+    assert actions_of(first, "set_signals") == []
+
+    stalled, saved = plan(saved, evaluate(events, config, at(3)), config, at(3))
+    assert actions_of(stalled, "set_signals") == [{"signals": ["stalled"]}]
+    assert actions_of(stalled, "set_tier") == []
+
+    more = [*events, ev("a", "connected", 4), ev("a", "dashboard", 4)]
+    later, _ = plan(saved, evaluate(more, config, at(4)), config, at(4))
+    assert actions_of(later, "set_tier") == [{"from": "Cold", "to": "Warm"}]
+    assert actions_of(later, "set_signals") == [{"signals": []}]

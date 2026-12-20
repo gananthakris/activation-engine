@@ -2,8 +2,8 @@
 
     python examples/generate_events.py
 
-Writes events.jsonl (product events for 40 made-up accounts) and ghl_mapping.json
-(made-up GoHighLevel IDs). The output is deterministic.
+Writes events.jsonl (product events for 40 made-up accounts), ghl_mapping.json and
+hubspot_mapping.json (made-up CRM IDs). The output is deterministic.
 """
 
 from __future__ import annotations
@@ -136,6 +136,25 @@ def main() -> None:
         for row in rows:
             fh.write(json.dumps(row) + "\n")
     (HERE / "ghl_mapping.json").write_text(json.dumps(mapping, indent=2) + "\n", encoding="utf-8")
+
+    hubspot = {
+        "object_type": "companies",
+        "api_version": "2026-09",
+        "properties": {
+            "stage": "activation_stage",
+            "tier": "activation_tier",
+            "signals": "activation_signals",
+            "score": "activation_score",
+        },
+        "stage_values": {name: name.lower().replace(" ", "_") for name in mapping["stage_ids"]},
+        "task_owner_id": "9000001",
+        "records": {
+            account: str(1_000_000 + int(account.split("_")[1])) for account in mapping["contacts"]
+        },
+    }
+    (HERE / "hubspot_mapping.json").write_text(
+        json.dumps(hubspot, indent=2) + "\n", encoding="utf-8"
+    )
     print(f"wrote {len(rows)} events for {number} accounts")
 
 

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "activation-engine"
-version = "0.1.0"
+version = "0.2.0"
 description = "Turn product events into lifecycle stages, activation scores and CRM actions for product-led SaaS."
 readme = "README.md"
 license = "MIT"
@@ -12,7 +12,9 @@ license-files = ["LICENSE"]
 authors = [{ name = "Gokul Krishna" }]
 requires-python = ">=3.11"
 dependencies = []
-keywords = ["revops", "product-led growth", "lead scoring", "crm", "gohighlevel", "lifecycle"]
+keywords = [
+  "revops", "product-led growth", "lead scoring", "crm", "gohighlevel", "hubspot", "webhooks", "lifecycle",
+]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Operating System :: OS Independent",

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import __version__
 from .actions import Action, load_state, plan, save_state
-from .adapters import ghl
+from .adapters import ghl, hubspot, webhook
 from .config import ConfigError, load_config
 from .engine import AccountState, evaluate
 from .events import EventError, load_events, parse_timestamp
@@ -89,35 +89,69 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_ghl(args: argparse.Namespace) -> int:
-    if args.actions == "-":
-        raw = sys.stdin.read()
-    else:
-        raw = Path(args.actions).read_text(encoding="utf-8")
-    actions = [Action.from_dict(a) for a in json.loads(raw)]
-    mapping = ghl.GhlMapping.load(args.mapping)
-    requests, skipped = ghl.to_requests(actions, mapping)
+def _load_actions(source: str) -> list[Action]:
+    raw = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+    return [Action.from_dict(a) for a in json.loads(raw)]
 
-    if not args.send:
-        print(
-            json.dumps(
-                {
-                    "requests": [r.to_dict() for r in requests],
-                    "skipped": [s.to_dict() for s in skipped],
-                },
-                indent=2,
-            )
-        )
-        return 0
 
-    token = os.environ.get("GHL_TOKEN")
+def _token(name: str, purpose: str) -> str | None:
+    token = os.environ.get(name)
     if not token:
-        print("error: set GHL_TOKEN to a Private Integration token to use --send", file=sys.stderr)
-        return 2
-    results = ghl.send(requests, token)
+        print(f"error: set {name} to {purpose} to use --send", file=sys.stderr)
+    return token
+
+
+def _report(results: list[dict], skipped: list) -> int:
     print(json.dumps({"results": results, "skipped": [s.to_dict() for s in skipped]}, indent=2))
-    failed = [r for r in results if not r.get("status") or r["status"] >= 400]
+    failed = [r for r in results if "error" in r or not r.get("status") or r["status"] >= 400]
     return 1 if failed else 0
+
+
+def _preview(requests: list, skipped: list) -> int:
+    payload = {
+        "requests": [r.to_dict() for r in requests],
+        "skipped": [s.to_dict() for s in skipped],
+    }
+    print(json.dumps(payload, indent=2))
+    return 0
+
+
+def cmd_ghl(args: argparse.Namespace) -> int:
+    requests, skipped = ghl.to_requests(
+        _load_actions(args.actions), ghl.GhlMapping.load(args.mapping)
+    )
+    if not args.send:
+        return _preview(requests, skipped)
+    token = _token("GHL_TOKEN", "a Private Integration token")
+    if not token:
+        return 2
+    return _report(ghl.send(requests, token), skipped)
+
+
+def cmd_hubspot(args: argparse.Namespace) -> int:
+    requests, skipped = hubspot.to_requests(
+        _load_actions(args.actions), hubspot.HubSpotMapping.load(args.mapping)
+    )
+    if not args.send:
+        return _preview(requests, skipped)
+    token = _token("HUBSPOT_TOKEN", "a private app access token")
+    if not token:
+        return 2
+    return _report(hubspot.send(requests, token), skipped)
+
+
+def cmd_webhook(args: argparse.Namespace) -> int:
+    deliveries = webhook.build_deliveries(_load_actions(args.actions), args.batch_size)
+    if not args.send:
+        print(json.dumps([d.to_dict() for d in deliveries], indent=2))
+        return 0
+    if not args.url:
+        print("error: --url is required with --send", file=sys.stderr)
+        return 2
+    secret = _token("ACTIVATION_WEBHOOK_SECRET", "the shared signing secret")
+    if not secret:
+        return 2
+    return _report(webhook.send(deliveries, args.url, secret), [])
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -154,6 +188,23 @@ def build_parser() -> argparse.ArgumentParser:
     ghl_p.add_argument("-m", "--mapping", required=True, help="GoHighLevel mapping (.json)")
     ghl_p.add_argument("--send", action="store_true", help="send the requests (needs GHL_TOKEN)")
     ghl_p.set_defaults(func=cmd_ghl)
+
+    hs_p = sub.add_parser("hubspot", help="turn actions into HubSpot batch requests")
+    hs_p.add_argument("actions", help="actions JSON from `plan` ('-' for stdin)")
+    hs_p.add_argument("-m", "--mapping", required=True, help="HubSpot mapping (.json)")
+    hs_p.add_argument("--send", action="store_true", help="send the requests (needs HUBSPOT_TOKEN)")
+    hs_p.set_defaults(func=cmd_hubspot)
+
+    hook_p = sub.add_parser("webhook", help="deliver actions to an HTTP endpoint, signed")
+    hook_p.add_argument("actions", help="actions JSON from `plan` ('-' for stdin)")
+    hook_p.add_argument("--url", help="endpoint that receives the deliveries")
+    hook_p.add_argument(
+        "--batch-size", type=int, default=webhook.DEFAULT_BATCH_SIZE, help="actions per delivery"
+    )
+    hook_p.add_argument(
+        "--send", action="store_true", help="send the deliveries (needs ACTIVATION_WEBHOOK_SECRET)"
+    )
+    hook_p.set_defaults(func=cmd_webhook)
     return parser
 
 

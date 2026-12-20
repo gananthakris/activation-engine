@@ -13,7 +13,15 @@ from .config import Config, TaskRule
 from .engine import AccountState
 from .events import parse_timestamp
 
-ACTION_TYPES = ("move_stage", "remove_tag", "add_tag", "set_score", "create_task")
+ACTION_TYPES = (
+    "move_stage",
+    "set_tier",
+    "set_signals",
+    "remove_tag",
+    "add_tag",
+    "set_score",
+    "create_task",
+)
 
 
 @dataclass(frozen=True)
@@ -66,6 +74,14 @@ def plan_account(
     previous_stage = previous.stage if previous else None
     if current.stage != previous_stage:
         actions.append(Action("move_stage", account, {"from": previous_stage, "to": current.stage}))
+
+    previous_tier = previous.tier if previous else None
+    if current.tier != previous_tier:
+        actions.append(Action("set_tier", account, {"from": previous_tier, "to": current.tier}))
+
+    previous_signals = set(previous.signals) if previous else set()
+    if set(current.signals) != previous_signals:
+        actions.append(Action("set_signals", account, {"signals": sorted(current.signals)}))
 
     old_tags = tags_for(previous, config) if previous else set()
     new_tags = tags_for(current, config)
