@@ -1,0 +1,145 @@
+# Example: a self-serve B2B analytics product with a free plan and a paid plan.
+# Every name below is an example. Use your own product's events and stages.
+
+[engine]
+half_life_days = 30        # points lose half their weight every 30 days
+inactive_after_days = 14   # no events for 14 days raises the "inactive" signal
+score_floor = 0
+score_change_threshold = 5  # only update the CRM score field after a 5 point move
+
+[tags]
+stage_prefix = "Stage: "
+tier_prefix = "Tier: "
+signal_prefix = "Signal: "
+
+# ---- Scoring -------------------------------------------------------------
+# Milestones earn points once. Habits (repeat = true) earn points each time,
+# up to max_count.
+
+[[scoring]]
+event = "signed_up"
+points = 5
+
+[[scoring]]
+event = "logged_in"
+points = 2
+repeat = true
+max_count = 10
+
+[[scoring]]
+event = "connected_data_source"
+points = 20
+
+[[scoring]]
+event = "created_dashboard"
+points = 15
+
+[[scoring]]
+event = "invited_teammate"
+points = 10
+repeat = true
+max_count = 3
+
+[[scoring]]
+event = "shared_report"
+points = 15
+
+[[scoring]]
+event = "created_alert"
+points = 10
+
+[[scoring]]
+event = "viewed_pricing"
+points = 5
+repeat = true
+max_count = 2
+
+[[scoring]]
+event = "subscription_started"
+points = 30
+
+[[scoring]]
+event = "payment_failed"
+points = -20
+repeat = true
+
+[[scoring]]
+event = "subscription_canceled"
+points = -60
+repeat = true
+
+# ---- Lifecycle stages ----------------------------------------------------
+# An account is in the last stage below whose required events have happened
+# and whose min_score is met.
+
+[[stages]]
+name = "Signed Up"
+requires = ["signed_up"]
+stalled_after_days = 3
+
+[[stages]]
+name = "Connected"
+requires = ["connected_data_source"]
+stalled_after_days = 5
+
+[[stages]]
+name = "First Value"
+requires = ["connected_data_source", "created_dashboard"]
+stalled_after_days = 10
+
+[[stages]]
+name = "Team Adoption"
+requires = ["created_dashboard", "invited_teammate", "shared_report"]
+
+[[stages]]
+name = "Product Qualified"
+requires = ["created_dashboard", "invited_teammate"]
+min_score = 75
+
+[[stages]]
+name = "Customer"
+requires = ["subscription_started"]
+
+# Override stages win over the stages above while their event is the latest
+# of itself and its cleared_by events.
+[[override_stages]]
+name = "Churned"
+event = "subscription_canceled"
+cleared_by = ["subscription_started"]
+
+# ---- Tiers ---------------------------------------------------------------
+
+[[tiers]]
+name = "Cold"
+min_score = 0
+
+[[tiers]]
+name = "Warming"
+min_score = 25
+
+[[tiers]]
+name = "Engaged"
+min_score = 50
+
+[[tiers]]
+name = "Hot"
+min_score = 75
+
+# ---- Tasks for the team --------------------------------------------------
+# Created once, when the condition becomes true.
+# Title placeholders: {account_id} {stage} {tier} {score}
+
+[[tasks]]
+when = "stage:Product Qualified"
+title = "Sales: reach out to {account_id}, product-qualified at score {score}"
+due_in_days = 1
+
+[[tasks]]
+when = "stage:Churned"
+title = "CS: ask {account_id} why they canceled"
+due_in_days = 2
+
+[[tasks]]
+when = "signal:stalled"
+title = "Onboarding: {account_id} is stuck in {stage}"
+due_in_days = 2
